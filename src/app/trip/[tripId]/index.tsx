@@ -139,7 +139,7 @@ export default function TripDetailScreen() {
   const map = new Map(breakdown.map((b) => [b.category, b.total]));
 
   return (
-    <Screen scroll padded={false}>
+    <Screen scroll keyboard padded={false}>
       <View style={styles.pad}>
         <PrimaryButton label="← 목록" variant="ghost" onPress={() => router.back()} style={styles.back} />
         <Text style={styles.title}>{trip.name}</Text>
