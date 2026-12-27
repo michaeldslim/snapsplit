@@ -53,7 +53,9 @@ export default function TripsScreen() {
       {trips.length === 0 ? (
         <View style={styles.empty}>
           <Text style={styles.emptyTitle}>아직 여행이 없어요</Text>
-          <Text style={styles.emptyBody}>2027 오사카처럼 여행을 만들고 지출을 기록해 보세요.</Text>
+          <Text style={styles.emptyBody}>
+            새 여행으로 일정을 만들고 영수증·지출을 기록해 보세요.
+          </Text>
         </View>
       ) : (
         trips.map((trip) => (
