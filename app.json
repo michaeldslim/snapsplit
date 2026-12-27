@@ -2,7 +2,7 @@
   "expo": {
     "name": "SnapSplit",
     "slug": "snapsplit",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "snapsplit",
@@ -15,16 +15,17 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.snapsplit.app"
+      "bundleIdentifier": "com.mike008.snapsplit"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0D9488"
       },
-      "package": "com.snapsplit.app",
+      "package": "com.mike008.snapsplit",
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
+        "android.permission.RECORD_AUDIO",
         "android.permission.RECORD_AUDIO"
       ]
     },
@@ -44,11 +45,16 @@
       "expo-sqlite",
       "@react-native-community/datetimepicker"
     ],
+    "runtimeVersion": "1.1.0",
     "extra": {
       "router": {},
       "eas": {
         "projectId": "8eb907a2-f261-4c9c-a312-4b0bee0a7084"
       }
+    },
+    "owner": "mike008",
+    "updates": {
+      "url": "https://u.expo.dev/8eb907a2-f261-4c9c-a312-4b0bee0a7084"
     }
   }
 }

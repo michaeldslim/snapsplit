@@ -39,6 +39,27 @@ OCR은 네이티브 모듈(`@react-native-ml-kit/text-recognition`)이므로 **E
 
 **미구현 (추후):** STT, PDF, 백엔드, 동행·정산
 
-## 아이콘
+### First-time Android setup
 
-`assets/icon.png` 및 `app.json`에 설정된 adaptive/splash 아이콘을 사용합니다.
+If the `android/` folder is missing or you changed icons/splash assets:
+
+```bash
+npx expo prebuild --platform android --clean
+npx expo run:android
+```
+
+## EAS Build
+
+```bash
+eas build --platform android --profile production
+eas build --platform ios --profile production
+eas build --platform all --profile production
+```
+
+### OTA Update (JS-only changes)
+
+```bash
+eas update --channel production --message "Fix bug / update description"
+```
+
+`runtimeVersion` in `app.json` and EAS Update channels are used for JS-only updates. A new native build is required after native changes (icons, permissions, new native modules).
