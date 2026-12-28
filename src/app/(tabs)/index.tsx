@@ -45,7 +45,7 @@ export default function TripsScreen() {
     <Screen scroll>
       <View style={styles.header}>
         <Text style={styles.title}>SnapSplit</Text>
-        <Text style={styles.subtitle}>영수증·환율·가계부 (로컬 저장)</Text>
+        <Text style={styles.subtitle}>영수증·환율·가계부</Text>
       </View>
 
       <PrimaryButton label="새 여행" onPress={() => router.push('/trip/new')} style={styles.cta} />
