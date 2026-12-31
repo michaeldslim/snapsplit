@@ -17,7 +17,11 @@ const DatabaseContext = createContext<DatabaseContextValue | null>(null);
 export function DatabaseProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [settings, setSettings] = useState<AppSettings>({ baseCurrency: 'KRW', cardFeePercent: 2.5 });
+  const [settings, setSettings] = useState<AppSettings>({
+    tripBaseCurrency: 'KRW',
+    dailyBaseCurrency: 'KRW',
+    cardFeePercent: 2.5,
+  });
   const [dataVersion, setDataVersion] = useState(0);
 
   const refreshSettings = useCallback(async () => {

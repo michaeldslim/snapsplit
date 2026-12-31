@@ -8,9 +8,12 @@ export type ExpenseCategory =
   | 'sightseeing'
   | 'other';
 
+export type LedgerKind = 'trip' | 'daily';
+
 export type Trip = {
   id: string;
   name: string;
+  kind: LedgerKind;
   defaultCurrency: string;
   /** 기준 통화 기준 여행 예산 (null = 미설정) */
   budgetBase: number | null;
@@ -40,7 +43,10 @@ export type Expense = {
 };
 
 export type AppSettings = {
-  baseCurrency: string;
+  /** 여행 합계·예산에 쓰는 기준 통화 */
+  tripBaseCurrency: string;
+  /** 일상 합계·예산에 쓰는 기준 통화 */
+  dailyBaseCurrency: string;
   cardFeePercent: number;
 };
 
