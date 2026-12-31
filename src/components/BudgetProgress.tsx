@@ -7,14 +7,22 @@ type Props = {
   spent: number;
   budget: number | null;
   currency: string;
+  title?: string;
+  emptyHint?: string;
 };
 
-export function BudgetProgress({ spent, budget, currency }: Props) {
+export function BudgetProgress({
+  spent,
+  budget,
+  currency,
+  title = '예산',
+  emptyHint = '예산을 설정하면 소진율을 볼 수 있어요.',
+}: Props) {
   if (budget === null || budget <= 0) {
     return (
       <View style={styles.wrap}>
-        <Text style={styles.title}>예산</Text>
-        <Text style={styles.muted}>예산을 설정하면 소진율을 볼 수 있어요.</Text>
+        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.muted}>{emptyHint}</Text>
       </View>
     );
   }
@@ -27,7 +35,7 @@ export function BudgetProgress({ spent, budget, currency }: Props) {
   return (
     <View style={styles.wrap}>
       <View style={styles.row}>
-        <Text style={styles.title}>예산</Text>
+        <Text style={styles.title}>{title}</Text>
         <Text style={[styles.percent, over && styles.over]}>
           {percent}% {over ? '초과' : '사용'}
         </Text>

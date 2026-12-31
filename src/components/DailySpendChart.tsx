@@ -9,12 +9,19 @@ type Props = {
   points: DailySpendPoint[];
   currency: string;
   dailyBudgetBase: number | null | undefined;
+  /** false면 하루 예상 입력 안내를 숨김 (일상 탭) */
+  showTargetHint?: boolean;
 };
 
 const CHART_HEIGHT = 120;
 const MIN_BAR = 6;
 
-export function DailySpendChart({ points, currency, dailyBudgetBase }: Props) {
+export function DailySpendChart({
+  points,
+  currency,
+  dailyBudgetBase,
+  showTargetHint = true,
+}: Props) {
   if (points.length === 0) return null;
 
   const hasTarget = dailyBudgetBase != null && dailyBudgetBase > 0;
@@ -25,10 +32,12 @@ export function DailySpendChart({ points, currency, dailyBudgetBase }: Props) {
       <Text style={styles.title}>일별 지출</Text>
       {scale ? (
         <Text style={styles.subtitle}>{scale.caption}</Text>
-      ) : (
+      ) : showTargetHint ? (
         <Text style={styles.subtitle}>
           위에서 하루 예상 금액({currency})을 입력·저장하면 막대가 그 금액 대비로 표시됩니다.
         </Text>
+      ) : (
+        <Text style={styles.subtitle}>날짜별 지출 금액입니다.</Text>
       )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {points.map((point) => {
