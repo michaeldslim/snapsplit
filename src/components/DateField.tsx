@@ -10,6 +10,8 @@ type Props = {
   value: Date | null;
   onChange: (date: Date) => void;
   hint?: string;
+  minimumDate?: Date;
+  maximumDate?: Date;
 };
 
 const today = () => {
@@ -18,16 +20,26 @@ const today = () => {
   return d;
 };
 
-export function DateField({ label, value, onChange, hint }: Props) {
+function clampDate(date: Date, minimumDate?: Date, maximumDate?: Date): Date {
+  let next = date;
+  if (minimumDate && next < minimumDate) next = minimumDate;
+  if (maximumDate && next > maximumDate) next = maximumDate;
+  return next;
+}
+
+export function DateField({ label, value, onChange, hint, minimumDate, maximumDate }: Props) {
+  const maxDate = maximumDate ?? today();
   const [expanded, setExpanded] = useState(false);
   const [showAndroid, setShowAndroid] = useState(false);
-  const [draft, setDraft] = useState<Date>(() => value ?? new Date());
+  const [draft, setDraft] = useState<Date>(() =>
+    clampDate(value ?? new Date(), minimumDate, maxDate),
+  );
 
   useEffect(() => {
     if (expanded) {
-      setDraft(value ?? new Date());
+      setDraft(clampDate(value ?? new Date(), minimumDate, maxDate));
     }
-  }, [expanded, value]);
+  }, [expanded, value, minimumDate, maxDate]);
 
   const openPicker = () => {
     if (Platform.OS === 'android') {
@@ -74,7 +86,8 @@ export function DateField({ label, value, onChange, hint }: Props) {
             mode="date"
             display="inline"
             locale="ko-KR"
-            maximumDate={today()}
+            minimumDate={minimumDate}
+            maximumDate={maxDate}
             onChange={(_, date) => {
               if (date) setDraft(date);
             }}
@@ -92,10 +105,11 @@ export function DateField({ label, value, onChange, hint }: Props) {
 
       {Platform.OS === 'android' && showAndroid ? (
         <DateTimePicker
-          value={value ?? new Date()}
+          value={clampDate(value ?? new Date(), minimumDate, maxDate)}
           mode="date"
           display="calendar"
-          maximumDate={today()}
+          minimumDate={minimumDate}
+          maximumDate={maxDate}
           onChange={onAndroidChange}
         />
       ) : null}

@@ -1,5 +1,8 @@
 export const COMMON_CURRENCIES = ['KRW', 'JPY', 'USD', 'EUR'] as const;
 
+/** 지출 추가 영수증 통화 칩. USD를 맨 앞에 둡니다. */
+export const RECEIPT_CURRENCIES = ['USD', 'KRW', 'JPY', 'EUR'] as const;
+
 /** 칩·안내용 한글 설명 */
 export const CURRENCY_NAMES_KO: Record<string, string> = {
   KRW: '원화 (₩)',

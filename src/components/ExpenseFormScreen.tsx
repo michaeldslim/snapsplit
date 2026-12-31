@@ -1,15 +1,16 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ChipRow } from '@/components/ChipRow';
 import { DateField } from '@/components/DateField';
 import { FormField } from '@/components/FormField';
 import { PrimaryButton } from '@/components/PrimaryButton';
+import { ReceiptImageModal } from '@/components/ReceiptImageModal';
 import { Screen } from '@/components/Screen';
 import { CATEGORY_LABELS, CATEGORY_ORDER, classifyExpense } from '@/constants/categories';
-import { COMMON_CURRENCIES, CURRENCY_NAMES_KO, currencyChipLabel } from '@/constants/currencies';
+import { CURRENCY_NAMES_KO, RECEIPT_CURRENCIES, currencyChipLabel } from '@/constants/currencies';
 import { useDatabase } from '@/context/DatabaseContext';
 import {
   createExpense,
@@ -23,10 +24,18 @@ import { recognizeReceiptText } from '@/services/receiptOcr';
 import { translateToKorean } from '@/services/translate';
 import {
   isAcceptableKoreanMerchantTitle,
+  koreanNameForBrand,
+  merchantTranslateSource,
   pickExpenseTitleFromOcr,
   shouldTranslateMerchantToKorean,
 } from '@/utils/receiptText';
-import type { ExpenseCategory, PaymentMethod } from '@/types';
+import type { ExpenseCategory, LedgerKind, PaymentMethod } from '@/types';
+import {
+  isLocalDateInMonth,
+  monthBoundsFromStartDate,
+  monthLabelFromStartDate,
+} from '@/utils/dailySpend';
+import { baseCurrencyForLedger } from '@/utils/ledgerCurrency';
 import { parseExpenseFromText } from '@/utils/parseExpenseText';
 import {
   applyCardFee,
@@ -48,16 +57,27 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
   const isEdit = Boolean(expenseId);
 
   const [loadingExpense, setLoadingExpense] = useState(isEdit);
-  const [defaultCurrency, setDefaultCurrency] = useState('JPY');
+  const [ledgerKind, setLedgerKind] = useState<LedgerKind>('trip');
+  const [ledgerStartDate, setLedgerStartDate] = useState<string | null>(null);
+  const baseCurrency = baseCurrencyForLedger(ledgerKind, settings);
+  const monthBounds = monthBoundsFromStartDate(ledgerKind === 'daily' ? ledgerStartDate : null);
+  const dailyMaxDate = useMemo(() => {
+    if (!monthBounds) return undefined;
+    const now = new Date();
+    now.setHours(23, 59, 59, 999);
+    if (monthBounds.start.getTime() > now.getTime()) return monthBounds.end;
+    return monthBounds.end.getTime() < now.getTime() ? monthBounds.end : now;
+  }, [ledgerKind, ledgerStartDate]);
   const [spentDate, setSpentDate] = useState<Date | null>(null);
   const [savedReceiptUri, setSavedReceiptUri] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
   const [amountText, setAmountText] = useState('');
-  const [currency, setCurrency] = useState('JPY');
+  const [currency, setCurrency] = useState(settings.tripBaseCurrency);
   const [category, setCategory] = useState<ExpenseCategory>('other');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('card');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('card_nofee');
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [ocrStatus, setOcrStatus] = useState<string | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
   const [rate, setRate] = useState<number | null>(null);
@@ -69,14 +89,14 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
   useEffect(() => {
     if (!tripId) return;
     void getTrip(tripId).then((trip) => {
-      if (trip && !isEdit) {
-        setDefaultCurrency(trip.defaultCurrency);
-        setCurrency(trip.defaultCurrency);
-      } else if (trip) {
-        setDefaultCurrency(trip.defaultCurrency);
+      if (!trip) return;
+      setLedgerKind(trip.kind);
+      setLedgerStartDate(trip.startDate);
+      if (!isEdit) {
+        setCurrency(baseCurrencyForLedger(trip.kind, settings));
       }
     });
-  }, [tripId, isEdit]);
+  }, [tripId, isEdit, settings.tripBaseCurrency, settings.dailyBaseCurrency]);
 
   useEffect(() => {
     if (!isEdit || !expenseId) return;
@@ -125,7 +145,7 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
       setLoadingRate(true);
       setRateError(null);
       try {
-        const r = await fetchExchangeRate(currency, settings.baseCurrency);
+        const r = await fetchExchangeRate(currency, baseCurrency);
         if (!cancelled) setRate(r);
       } catch (e) {
         if (!cancelled) {
@@ -139,7 +159,9 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [currency, settings.baseCurrency]);
+  }, [currency, baseCurrency]);
+
+  const ocrCurrencyHint = currency || baseCurrency;
 
   const preview = useMemo(() => {
     const amountLocal = parseAmountInput(amountText);
@@ -154,28 +176,45 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
     setOcrStatus(null);
     setError(null);
     try {
-      const text = await recognizeReceiptText(uri, currencyHint);
+      const ocr = await recognizeReceiptText(uri, currencyHint);
+      const text = ocr.text;
       if (!text) {
         setOcrStatus('텍스트를 찾지 못했습니다. 직접 입력해 주세요.');
         return;
       }
       const parsed = parseExpenseFromText(text, currencyHint);
-      const rawTitle = pickExpenseTitleFromOcr(text) ?? parsed.title;
+      const rawTitle = pickExpenseTitleFromOcr(text, ocr.lines.length > 0 ? ocr.lines : ocr.latinLines) ?? parsed.title;
       let translated = false;
 
       if (rawTitle) {
-        if (shouldTranslateMerchantToKorean(rawTitle)) {
-          const koTitle = await translateToKorean(rawTitle, 'ja');
-          if (isAcceptableKoreanMerchantTitle(koTitle, rawTitle)) {
-            setTitle(koTitle);
-            setNote((prev) => (prev.trim() ? prev : `영수증 원문(일본어): ${rawTitle}`));
-            translated = true;
+        const localKo = koreanNameForBrand(rawTitle);
+        if (localKo) {
+          const branch = rawTitle.replace(/^[A-Z0-9\-]+\s*/, '').trim();
+          setTitle(branch && branch !== rawTitle ? `${localKo} ${branch}` : localKo);
+          setNote((prev) => (prev.trim() ? prev : `영수증 상호 원문: ${rawTitle}`));
+          translated = true;
+        } else {
+          const source = merchantTranslateSource(rawTitle);
+          if (shouldTranslateMerchantToKorean(rawTitle) && source) {
+            try {
+              const koTitle = await translateToKorean(rawTitle, source);
+              if (isAcceptableKoreanMerchantTitle(koTitle, rawTitle)) {
+                setTitle(koTitle);
+                setNote((prev) =>
+                  prev.trim() ? prev : `영수증 상호 원문: ${rawTitle}`,
+                );
+                translated = true;
+              } else {
+                setTitle(rawTitle);
+                setNote((prev) => (prev.trim() ? prev : `가맹점 자동 인식: ${rawTitle}`));
+              }
+            } catch {
+              setTitle(rawTitle);
+              setNote((prev) => (prev.trim() ? prev : `가맹점 자동 인식: ${rawTitle}`));
+            }
           } else {
             setTitle(rawTitle);
-            setNote((prev) => (prev.trim() ? prev : `가맹점 자동 인식: ${rawTitle}`));
           }
-        } else {
-          setTitle(rawTitle);
         }
       }
 
@@ -185,10 +224,16 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
       const detected = parsed.currency ?? currencyHint;
       const currencyHintKo = CURRENCY_NAMES_KO[detected] ?? detected;
 
+      const titleNote = rawTitle
+        ? translated
+          ? ' 내용은 한국어 상호로 채웠습니다.'
+          : ` 내용: ${rawTitle}.`
+        : ' 상호명은 찾지 못했습니다. 내용을 직접 입력해 주세요.';
+
       setOcrStatus(
         parsed.amountLocal != null
-          ? `금액·${detected}(${currencyHintKo})·내용을 채웠습니다.${translated ? ' 내용은 한국어로 번역했습니다.' : ''} 지출 날짜는 캘린더에서 선택해 주세요.`
-          : `일부만 인식됐습니다. 통화는 ${detected}(${currencyHintKo})로 두었어요. 날짜·금액을 확인해 주세요.`,
+          ? `금액·${detected}(${currencyHintKo})을 채웠습니다.${titleNote} 지출 날짜는 캘린더에서 선택해 주세요.`
+          : `일부만 인식됐습니다. 통화는 ${detected}(${currencyHintKo})로 두었어요.${titleNote}`,
       );
     } catch (e) {
       setOcrStatus(e instanceof Error ? e.message : '스캔 실패');
@@ -199,7 +244,7 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
 
   const onReceiptSelected = async (uri: string) => {
     setReceiptPreview(uri);
-    await runOcr(uri, currency || defaultCurrency);
+    await runOcr(uri, ocrCurrencyHint);
   };
 
   const pickReceipt = async () => {
@@ -255,6 +300,12 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
       setError('지출 날짜를 선택해 주세요.');
       return;
     }
+    if (ledgerKind === 'daily' && !isLocalDateInMonth(spentDate, ledgerStartDate)) {
+      setError(
+        `${monthLabelFromStartDate(ledgerStartDate, '이 달')} 안의 날짜를 선택해 주세요.`,
+      );
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -307,27 +358,42 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
       <PrimaryButton label="닫기" variant="ghost" onPress={() => router.back()} style={styles.close} />
       <Text style={styles.title}>{isEdit ? '지출 편집' : '지출 추가'}</Text>
       <Text style={styles.hint}>
-        이 여행 기본 결제 통화: {defaultCurrency}
-        {CURRENCY_NAMES_KO[defaultCurrency] ? ` (${CURRENCY_NAMES_KO[defaultCurrency]})` : ''}
+        영수증 통화 기본값: {baseCurrency}
+        {CURRENCY_NAMES_KO[baseCurrency] ? ` (${CURRENCY_NAMES_KO[baseCurrency]})` : ''}
+        {` · 설정의 ${ledgerKind === 'daily' ? '일상' : '여행'} 기준 통화`}
       </Text>
 
       <View style={styles.receiptRow}>
         <PrimaryButton label="사진 촬영" variant="ghost" onPress={takePhoto} style={styles.receiptBtn} />
         <PrimaryButton label="앨범" variant="ghost" onPress={pickReceipt} style={styles.receiptBtn} />
       </View>
-      {receiptPreview ? <Image source={{ uri: receiptPreview }} style={styles.preview} /> : null}
+      {receiptPreview ? (
+        <Pressable
+          onPress={() => setReceiptModalOpen(true)}
+          accessibilityRole="imagebutton"
+          accessibilityLabel="영수증 전체 보기"
+        >
+          <Image source={{ uri: receiptPreview }} style={styles.preview} />
+          <Text style={styles.previewHint}>탭하면 전체 영수증을 봅니다</Text>
+        </Pressable>
+      ) : null}
+      <ReceiptImageModal
+        uri={receiptPreview}
+        visible={receiptModalOpen}
+        onClose={() => setReceiptModalOpen(false)}
+      />
 
       {ocrLoading ? (
         <View style={styles.ocrRow}>
           <ActivityIndicator color={colors.primary} />
-          <Text style={styles.ocrText}>영수증 읽는 중… (한국어 번역 포함)</Text>
+          <Text style={styles.ocrText}>영수증 읽는 중… 상호명을 한국어로 옮기는 중</Text>
         </View>
       ) : null}
       {receiptPreview && !ocrLoading ? (
         <PrimaryButton
           label="다시 스캔"
           variant="ghost"
-          onPress={() => runOcr(receiptPreview, currency || defaultCurrency)}
+          onPress={() => runOcr(receiptPreview, ocrCurrencyHint)}
           style={styles.rescan}
         />
       ) : null}
@@ -338,22 +404,28 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
         placeholder="예: 이치란 라멘"
         value={title}
         onChangeText={setTitle}
-        hint="일본 영수증은 스캔 후 한국어로 바꿔 채웁니다. 메모에 원문이 남습니다."
+        hint="영수증에서 상호명을 읽어 한국어로 채웁니다. 메모에 원문이 남습니다."
       />
 
       <DateField
         label="지출 날짜"
         value={spentDate}
         onChange={setSpentDate}
-        hint="기본은 비어 있습니다. 탭해서 캘린더로 선택하세요."
+        minimumDate={monthBounds?.start}
+        maximumDate={dailyMaxDate}
+        hint={
+          ledgerKind === 'daily' && ledgerStartDate
+            ? `${monthLabelFromStartDate(ledgerStartDate)} 안에서 선택하세요.`
+            : '기본은 비어 있습니다. 탭해서 캘린더로 선택하세요.'
+        }
       />
 
       <Text style={styles.section}>영수증 통화 (어떤 돈으로 냈는지)</Text>
       <Text style={styles.sectionHint}>
-        일본 ¥ 표시 → JPY · 설정의 기준 통화({settings.baseCurrency})와 다를 수 있습니다.
+        일본 ¥ 표시 → JPY · {ledgerKind === 'daily' ? '일상' : '여행'} 기준 통화({baseCurrency})와 다를 수 있습니다.
       </Text>
       <ChipRow
-        options={COMMON_CURRENCIES.map((c) => ({ value: c, label: currencyChipLabel(c) }))}
+        options={RECEIPT_CURRENCIES.map((c) => ({ value: c, label: currencyChipLabel(c) }))}
         value={currency}
         onChange={setCurrency}
       />
@@ -371,8 +443,8 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
       <Text style={styles.section}>결제</Text>
       <ChipRow
         options={[
-          { value: 'card', label: '카드 (수수료)' },
           { value: 'card_nofee', label: '카드 (무수수료)' },
+          { value: 'card', label: '카드 (수수료)' },
           { value: 'cash', label: '현금' },
         ]}
         value={paymentMethod}
@@ -397,14 +469,14 @@ export function ExpenseFormScreen({ tripId, expenseId }: Props) {
           <Text style={styles.fxMuted}>불러오는 중…</Text>
         ) : rate ? (
           <Text style={styles.fxBody}>
-            1 {currency} = {rate.toFixed(4)} {settings.baseCurrency}
+            1 {currency} = {rate.toFixed(4)} {baseCurrency}
           </Text>
         ) : (
           <Text style={styles.fxError}>{rateError}</Text>
         )}
         {preview ? (
           <Text style={styles.fxPreview}>
-            예상 합계 {formatAmount(preview.amountWithFee, settings.baseCurrency)}
+            예상 합계 {formatAmount(preview.amountWithFee, baseCurrency)}
             {usesSettingsCardFee(paymentMethod) && settings.cardFeePercent > 0
               ? ` (해외 수수료 ${settings.cardFeePercent}% 포함)`
               : ''}
@@ -430,7 +502,8 @@ const styles = StyleSheet.create({
   loadingText: { color: colors.muted },
   receiptRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
   receiptBtn: { flex: 1 },
-  preview: { width: '100%', height: 160, borderRadius: 12, marginBottom: 12 },
+  preview: { width: '100%', height: 160, borderRadius: 12, marginBottom: 4 },
+  previewHint: { color: colors.muted, fontSize: 12, marginBottom: 12 },
   ocrRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
   ocrText: { color: colors.muted },
   rescan: { marginBottom: 8 },
