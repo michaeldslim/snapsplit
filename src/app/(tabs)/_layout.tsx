@@ -25,6 +25,13 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="daily"
+        options={{
+          title: '일상',
+          tabBarIcon: () => <TabIcon label="🏠" />,
+        }}
+      />
+      <Tabs.Screen
         name="settings"
         options={{
           title: '설정',

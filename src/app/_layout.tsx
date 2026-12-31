@@ -10,6 +10,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="trip/new" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="daily/new" options={{ presentation: 'modal' }} />
         <Stack.Screen name="trip/[tripId]/add" options={{ presentation: 'modal' }} />
         <Stack.Screen name="trip/[tripId]/edit/[expenseId]" options={{ presentation: 'modal' }} />
       </Stack>
