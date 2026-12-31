@@ -70,7 +70,7 @@ export default function TripsScreen() {
               <Text style={styles.cardCurrency}>{trip.defaultCurrency}</Text>
             </View>
             <Text style={styles.cardMeta}>
-              {trip.expenseCount}건 · 합계 {formatAmount(trip.totalBase, settings.baseCurrency)}
+              {trip.expenseCount}건 · 합계 {formatAmount(trip.totalBase, settings.tripBaseCurrency)}
             </Text>
           </Pressable>
         ))
