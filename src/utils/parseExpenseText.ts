@@ -267,7 +267,7 @@ export function parseExpenseFromText(rawText: string, defaultCurrency: string): 
 
   const { amount: bestAmount, currency: bestCurrency } = resolveReceiptAmount(lines, defaultCurrency);
 
-  let title = pickExpenseTitleFromOcr(text);
+  const title = pickExpenseTitleFromOcr(text);
 
   return {
     title,
