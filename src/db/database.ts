@@ -2,12 +2,133 @@ import * as Crypto from 'expo-crypto';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as SQLite from 'expo-sqlite';
 
-import type { AppSettings, Expense, ExpenseCategory, PaymentMethod, Trip, TripSummary } from '@/types';
+import { DAILY_LEDGER_ID } from '@/constants/ledger';
+import {
+  formatMonthLabel,
+  localMonthKeyFromIso,
+  monthEndIso,
+  monthStartIso,
+} from '@/utils/dailySpend';
+import type {
+  AppSettings,
+  Expense,
+  ExpenseCategory,
+  LedgerKind,
+  PaymentMethod,
+  Trip,
+  TripSummary,
+} from '@/types';
 
 const DB_NAME = 'snapsplit.db';
 const RECEIPTS_DIR = `${FileSystem.documentDirectory}receipts`;
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+async function migrateLegacyDailyLedger(db: SQLite.SQLiteDatabase, dailyCurrency: string) {
+  const legacy = await db.getFirstAsync<{
+    id: string;
+    budget_base: number | null;
+  }>('SELECT id, budget_base FROM trips WHERE id = ?', DAILY_LEDGER_ID);
+  if (!legacy) return;
+
+  const expenses = await db.getAllAsync<{ id: string; spent_at: string }>(
+    'SELECT id, spent_at FROM expenses WHERE trip_id = ?',
+    DAILY_LEDGER_ID,
+  );
+
+  const months = new Map<string, { year: number; month: number }>();
+  for (const expense of expenses) {
+    const key = localMonthKeyFromIso(expense.spent_at);
+    if (!key) continue;
+    const [yearText, monthText] = key.split('-');
+    months.set(key, { year: Number(yearText), month: Number(monthText) });
+  }
+
+  const now = new Date();
+  if (months.size === 0 && legacy.budget_base != null) {
+    months.set(
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`,
+      { year: now.getFullYear(), month: now.getMonth() + 1 },
+    );
+  }
+
+  const ledgerIdByMonth = new Map<string, string>();
+  for (const [key, value] of months) {
+    const startDate = monthStartIso(value.year, value.month);
+    const existing = await db.getFirstAsync<{ id: string }>(
+      `SELECT id FROM trips WHERE kind = 'daily' AND start_date = ? AND id != ?`,
+      startDate,
+      DAILY_LEDGER_ID,
+    );
+    if (existing) {
+      ledgerIdByMonth.set(key, existing.id);
+      continue;
+    }
+    const id = Crypto.randomUUID();
+    await db.runAsync(
+      `INSERT INTO trips (id, name, kind, default_currency, budget_base, daily_budget_base, start_date, end_date, created_at)
+       VALUES (?, ?, 'daily', ?, NULL, NULL, ?, ?, ?)`,
+      id,
+      formatMonthLabel(value.year, value.month),
+      dailyCurrency,
+      startDate,
+      monthEndIso(value.year, value.month),
+      new Date().toISOString(),
+    );
+    ledgerIdByMonth.set(key, id);
+  }
+
+  for (const expense of expenses) {
+    const key = localMonthKeyFromIso(expense.spent_at);
+    const nextTripId = key ? ledgerIdByMonth.get(key) : undefined;
+    if (!nextTripId) continue;
+    await db.runAsync('UPDATE expenses SET trip_id = ? WHERE id = ?', nextTripId, expense.id);
+  }
+
+  const leftover = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM expenses WHERE trip_id = ?',
+    DAILY_LEDGER_ID,
+  );
+  if ((leftover?.count ?? 0) > 0) {
+    const fallbackKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    let fallbackId = ledgerIdByMonth.get(fallbackKey);
+    if (!fallbackId) {
+      fallbackId = Crypto.randomUUID();
+      await db.runAsync(
+        `INSERT INTO trips (id, name, kind, default_currency, budget_base, daily_budget_base, start_date, end_date, created_at)
+         VALUES (?, ?, 'daily', ?, NULL, NULL, ?, ?, ?)`,
+        fallbackId,
+        formatMonthLabel(now.getFullYear(), now.getMonth() + 1),
+        dailyCurrency,
+        monthStartIso(now.getFullYear(), now.getMonth() + 1),
+        monthEndIso(now.getFullYear(), now.getMonth() + 1),
+        new Date().toISOString(),
+      );
+      ledgerIdByMonth.set(fallbackKey, fallbackId);
+    }
+    await db.runAsync(
+      'UPDATE expenses SET trip_id = ? WHERE trip_id = ?',
+      fallbackId,
+      DAILY_LEDGER_ID,
+    );
+  }
+
+  if (legacy.budget_base != null) {
+    const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const targetId =
+      ledgerIdByMonth.get(currentKey) ??
+      [...ledgerIdByMonth.entries()].sort(([a], [b]) => b.localeCompare(a))[0]?.[1];
+    if (targetId) {
+      await db.runAsync(
+        'UPDATE trips SET budget_base = COALESCE(budget_base, ?) WHERE id = ?',
+        legacy.budget_base,
+        targetId,
+      );
+    }
+  }
+
+  await db.runAsync('DELETE FROM trips WHERE id = ?', DAILY_LEDGER_ID);
+}
 
 function getDb() {
   if (!dbPromise) {
@@ -58,8 +179,32 @@ function getDb() {
       if (!tripColumns.some((c) => c.name === 'daily_budget_base')) {
         await db.execAsync(`ALTER TABLE trips ADD COLUMN daily_budget_base REAL`);
       }
+      if (!tripColumns.some((c) => c.name === 'kind')) {
+        await db.execAsync(`ALTER TABLE trips ADD COLUMN kind TEXT NOT NULL DEFAULT 'trip'`);
+      }
+
+      const settingsColumns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(settings)`);
+      if (!settingsColumns.some((c) => c.name === 'daily_base_currency')) {
+        await db.execAsync(`ALTER TABLE settings ADD COLUMN daily_base_currency TEXT`);
+        await db.runAsync(
+          `UPDATE settings SET daily_base_currency = COALESCE(daily_base_currency, base_currency, 'KRW') WHERE id = 1`,
+        );
+      }
 
       await db.runAsync(`UPDATE trips SET name = REPLACE(name, '2025', '2027') WHERE name LIKE '%2025%'`);
+      await db.runAsync(`UPDATE trips SET kind = 'trip' WHERE kind IS NULL OR kind = ''`);
+
+      const settingsRow = await db.getFirstAsync<{
+        base_currency: string;
+        daily_base_currency: string | null;
+      }>('SELECT base_currency, daily_base_currency FROM settings WHERE id = 1');
+      const dailyCurrency = (
+        settingsRow?.daily_base_currency ??
+        settingsRow?.base_currency ??
+        'KRW'
+      ).toUpperCase();
+
+      await migrateLegacyDailyLedger(db, dailyCurrency);
 
       return db;
     })();
@@ -74,11 +219,15 @@ export async function initDatabase() {
 
 export async function getSettings(): Promise<AppSettings> {
   const db = await getDb();
-  const row = await db.getFirstAsync<{ base_currency: string; card_fee_percent: number }>(
-    'SELECT base_currency, card_fee_percent FROM settings WHERE id = 1',
-  );
+  const row = await db.getFirstAsync<{
+    base_currency: string;
+    daily_base_currency: string | null;
+    card_fee_percent: number;
+  }>('SELECT base_currency, daily_base_currency, card_fee_percent FROM settings WHERE id = 1');
+  const tripBaseCurrency = row?.base_currency ?? 'KRW';
   return {
-    baseCurrency: row?.base_currency ?? 'KRW',
+    tripBaseCurrency,
+    dailyBaseCurrency: row?.daily_base_currency ?? tripBaseCurrency,
     cardFeePercent: row?.card_fee_percent ?? 2.5,
   };
 }
@@ -88,9 +237,14 @@ export async function updateSettings(partial: Partial<AppSettings>) {
   const current = await getSettings();
   const next = { ...current, ...partial };
   await db.runAsync(
-    'UPDATE settings SET base_currency = ?, card_fee_percent = ? WHERE id = 1',
-    next.baseCurrency,
+    'UPDATE settings SET base_currency = ?, daily_base_currency = ?, card_fee_percent = ? WHERE id = 1',
+    next.tripBaseCurrency,
+    next.dailyBaseCurrency,
     next.cardFeePercent,
+  );
+  await db.runAsync(
+    `UPDATE trips SET default_currency = ? WHERE kind = 'daily'`,
+    next.dailyBaseCurrency,
   );
 }
 
@@ -105,6 +259,7 @@ export async function createTrip(input: {
   const trip: Trip = {
     id: Crypto.randomUUID(),
     name: input.name.trim(),
+    kind: 'trip',
     defaultCurrency: input.defaultCurrency.toUpperCase(),
     budgetBase: input.budgetBase ?? null,
     dailyBudgetBase: null,
@@ -113,10 +268,11 @@ export async function createTrip(input: {
     createdAt: new Date().toISOString(),
   };
   await db.runAsync(
-    `INSERT INTO trips (id, name, default_currency, budget_base, daily_budget_base, start_date, end_date, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO trips (id, name, kind, default_currency, budget_base, daily_budget_base, start_date, end_date, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     trip.id,
     trip.name,
+    trip.kind,
     trip.defaultCurrency,
     trip.budgetBase,
     trip.dailyBudgetBase,
@@ -141,11 +297,70 @@ export async function updateTripBudgets(
   );
 }
 
-export async function listTrips(): Promise<TripSummary[]> {
+export async function createDailyLedger(input: {
+  year: number;
+  month: number;
+  name?: string;
+  defaultCurrency: string;
+  budgetBase?: number | null;
+}): Promise<Trip> {
   const db = await getDb();
+  const startDate = monthStartIso(input.year, input.month);
+  const existing = await findDailyLedgerByStartDate(startDate);
+  if (existing) {
+    throw new Error(`${formatMonthLabel(input.year, input.month)} 일상이 이미 있습니다.`);
+  }
+
+  const trip: Trip = {
+    id: Crypto.randomUUID(),
+    name: input.name?.trim() || formatMonthLabel(input.year, input.month),
+    kind: 'daily',
+    defaultCurrency: input.defaultCurrency.toUpperCase(),
+    budgetBase: input.budgetBase ?? null,
+    dailyBudgetBase: null,
+    startDate,
+    endDate: monthEndIso(input.year, input.month),
+    createdAt: new Date().toISOString(),
+  };
+  await db.runAsync(
+    `INSERT INTO trips (id, name, kind, default_currency, budget_base, daily_budget_base, start_date, end_date, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    trip.id,
+    trip.name,
+    trip.kind,
+    trip.defaultCurrency,
+    trip.budgetBase,
+    trip.dailyBudgetBase,
+    trip.startDate,
+    trip.endDate,
+    trip.createdAt,
+  );
+  return trip;
+}
+
+export async function findDailyLedgerByStartDate(startDate: string): Promise<Trip | null> {
+  const db = await getDb();
+  const row = await db.getFirstAsync<{
+    id: string;
+    name: string;
+    kind: string | null;
+    default_currency: string;
+    budget_base: number | null;
+    daily_budget_base: number | null;
+    start_date: string | null;
+    end_date: string | null;
+    created_at: string;
+  }>(`SELECT * FROM trips WHERE kind = 'daily' AND start_date = ?`, startDate);
+  return row ? mapTrip(row) : null;
+}
+
+async function listLedgerSummaries(kind: 'trip' | 'daily'): Promise<TripSummary[]> {
+  const db = await getDb();
+  const order = kind === 'daily' ? 't.start_date DESC, t.created_at DESC' : 't.created_at DESC';
   const rows = await db.getAllAsync<{
     id: string;
     name: string;
+    kind: string | null;
     default_currency: string;
     budget_base: number | null;
     daily_budget_base: number | null;
@@ -160,22 +375,49 @@ export async function listTrips(): Promise<TripSummary[]> {
       COALESCE(SUM(e.amount_base_with_fee), 0) AS total_base
     FROM trips t
     LEFT JOIN expenses e ON e.trip_id = t.id
+    WHERE COALESCE(t.kind, 'trip') = ? AND t.id != ?
     GROUP BY t.id
-    ORDER BY t.created_at DESC
-  `);
+    ORDER BY ${order}
+  `, kind, DAILY_LEDGER_ID);
 
   return rows.map((row) => ({
+    ...mapTrip(row),
+    expenseCount: row.expense_count,
+    totalBase: row.total_base ?? 0,
+  }));
+}
+
+export async function listDailyLedgers(): Promise<TripSummary[]> {
+  return listLedgerSummaries('daily');
+}
+
+export async function listTrips(): Promise<TripSummary[]> {
+  return listLedgerSummaries('trip');
+}
+
+function mapTrip(row: {
+  id: string;
+  name: string;
+  kind?: string | null;
+  default_currency: string;
+  budget_base: number | null;
+  daily_budget_base: number | null;
+  start_date: string | null;
+  end_date: string | null;
+  created_at: string;
+}): Trip {
+  const kind: LedgerKind = row.kind === 'daily' || row.id === DAILY_LEDGER_ID ? 'daily' : 'trip';
+  return {
     id: row.id,
     name: row.name,
+    kind,
     defaultCurrency: row.default_currency,
     budgetBase: row.budget_base ?? null,
     dailyBudgetBase: row.daily_budget_base ?? null,
     startDate: row.start_date,
     endDate: row.end_date,
     createdAt: row.created_at,
-    expenseCount: row.expense_count,
-    totalBase: row.total_base ?? 0,
-  }));
+  };
 }
 
 export async function getTrip(tripId: string): Promise<Trip | null> {
@@ -183,6 +425,7 @@ export async function getTrip(tripId: string): Promise<Trip | null> {
   const row = await db.getFirstAsync<{
     id: string;
     name: string;
+    kind: string | null;
     default_currency: string;
     budget_base: number | null;
     daily_budget_base: number | null;
@@ -191,16 +434,7 @@ export async function getTrip(tripId: string): Promise<Trip | null> {
     created_at: string;
   }>('SELECT * FROM trips WHERE id = ?', tripId);
   if (!row) return null;
-  return {
-    id: row.id,
-    name: row.name,
-    defaultCurrency: row.default_currency,
-    budgetBase: row.budget_base ?? null,
-    dailyBudgetBase: row.daily_budget_base ?? null,
-    startDate: row.start_date,
-    endDate: row.end_date,
-    createdAt: row.created_at,
-  };
+  return mapTrip(row);
 }
 
 export async function deleteTrip(tripId: string) {

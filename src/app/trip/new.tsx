@@ -64,12 +64,12 @@ export default function NewTripScreen() {
       />
 
       <FormField
-        label={`예산 (선택, ${settings.baseCurrency})`}
+        label={`예산 (선택, ${settings.tripBaseCurrency})`}
         placeholder="예: 500000"
         keyboardType="decimal-pad"
         value={budgetText}
         onChangeText={setBudgetText}
-        hint="설정의 기준 통화로 저장됩니다. 나중에 여행 상세에서도 수정할 수 있어요."
+        hint="설정의 여행 기준 통화로 저장됩니다. 나중에 여행 상세에서도 수정할 수 있어요."
       />
 
       {error ? <Text style={styles.error}>{error}</Text> : null}

@@ -14,13 +14,15 @@ import { colors } from '@/theme/colors';
 
 export default function SettingsScreen() {
   const { settings, refreshSettings } = useDatabase();
-  const [baseCurrency, setBaseCurrency] = useState(settings.baseCurrency);
+  const [tripBaseCurrency, setTripBaseCurrency] = useState(settings.tripBaseCurrency);
+  const [dailyBaseCurrency, setDailyBaseCurrency] = useState(settings.dailyBaseCurrency);
   const [feeText, setFeeText] = useState(String(settings.cardFeePercent));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   const syncFromSettings = useCallback(() => {
-    setBaseCurrency(settings.baseCurrency);
+    setTripBaseCurrency(settings.tripBaseCurrency);
+    setDailyBaseCurrency(settings.dailyBaseCurrency);
     setFeeText(String(settings.cardFeePercent));
   }, [settings]);
 
@@ -39,7 +41,7 @@ export default function SettingsScreen() {
     setSaving(true);
     setMessage(null);
     try {
-      await updateSettings({ baseCurrency, cardFeePercent: fee });
+      await updateSettings({ tripBaseCurrency, dailyBaseCurrency, cardFeePercent: fee });
       await refreshSettings();
       setMessage('저장되었습니다. 새 지출부터 적용됩니다.');
     } finally {
@@ -50,13 +52,22 @@ export default function SettingsScreen() {
   return (
     <Screen scroll>
       <Text style={styles.title}>설정</Text>
-      <Text style={styles.subtitle}>기준 통화와 카드 해외 수수료율을 지정합니다.</Text>
+      <Text style={styles.subtitle}>여행·일상 기준 통화와 카드 해외 수수료율을 지정합니다.</Text>
 
-      <Text style={styles.section}>기준 통화</Text>
+      <Text style={styles.section}>여행 기준 통화</Text>
+      <Text style={styles.sectionHint}>여행 합계·예산·차트에 사용합니다.</Text>
       <ChipRow
         options={COMMON_CURRENCIES.map((c) => ({ value: c, label: c }))}
-        value={baseCurrency}
-        onChange={setBaseCurrency}
+        value={tripBaseCurrency}
+        onChange={setTripBaseCurrency}
+      />
+
+      <Text style={[styles.section, styles.sectionSpaced]}>일상 기준 통화</Text>
+      <Text style={styles.sectionHint}>일상 탭의 합계·예산·차트에 사용합니다.</Text>
+      <ChipRow
+        options={COMMON_CURRENCIES.map((c) => ({ value: c, label: c }))}
+        value={dailyBaseCurrency}
+        onChange={setDailyBaseCurrency}
       />
 
       <FormField
@@ -78,5 +89,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 26, fontWeight: '800', color: colors.primaryDark, marginTop: 8 },
   subtitle: { marginTop: 6, marginBottom: 24, color: colors.muted, lineHeight: 20 },
   section: { fontWeight: '700', color: colors.text, marginBottom: 8 },
+  sectionSpaced: { marginTop: 16 },
+  sectionHint: { color: colors.muted, fontSize: 13, marginBottom: 10, lineHeight: 18 },
   message: { color: colors.primaryDark, marginBottom: 12 },
 });
