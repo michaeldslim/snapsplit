@@ -16,6 +16,7 @@ import {
   getTripTotals,
   listExpenses,
   updateTripBudgets,
+  updateTripName,
 } from '@/db/database';
 import { shareTripExpensesCsv } from '@/services/exportCsv';
 import type { Expense, Trip } from '@/types';
@@ -35,6 +36,7 @@ export function LedgerScreen({ tripId }: Props) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [totalBase, setTotalBase] = useState(0);
   const [breakdown, setBreakdown] = useState<{ category: string; total: number }[]>([]);
+  const [nameText, setNameText] = useState('');
   const [budgetText, setBudgetText] = useState('');
   const [dailyBudgetText, setDailyBudgetText] = useState('');
   const [budgetMessage, setBudgetMessage] = useState<string | null>(null);
@@ -52,6 +54,7 @@ export function LedgerScreen({ tripId }: Props) {
     setExpenses(list);
     setTotalBase(totals.totalBase);
     setBreakdown(cats);
+    setNameText(t?.name ?? '');
     setBudgetText(t?.budgetBase != null ? String(t.budgetBase) : '');
     setDailyBudgetText(t?.dailyBudgetBase != null ? String(t.dailyBudgetBase) : '');
   }, [tripId]);
@@ -84,8 +87,12 @@ export function LedgerScreen({ tripId }: Props) {
     ]);
   };
 
-  const saveBudgets = async () => {
+  const saveLedgerSettings = async () => {
     if (!trip) return;
+    if (!nameText.trim()) {
+      setBudgetMessage('이름을 입력해 주세요.');
+      return;
+    }
     let budgetBase: number | null = null;
     if (budgetText.trim()) {
       const parsed = parseAmountInput(budgetText);
@@ -107,9 +114,12 @@ export function LedgerScreen({ tripId }: Props) {
         dailyBudgetBase = parsed;
       }
     }
+    await updateTripName(trip.id, nameText);
     await updateTripBudgets(trip.id, budgetBase, dailyBudgetBase);
     bumpVersion();
-    setBudgetMessage(isDaily ? '이번 달 예산을 저장했습니다.' : '예산·하루 예상 금액을 저장했습니다.');
+    setBudgetMessage(
+      isDaily ? '이름·예산을 저장했습니다.' : '이름·예산·하루 예상 금액을 저장했습니다.',
+    );
     await load();
   };
 
@@ -146,7 +156,12 @@ export function LedgerScreen({ tripId }: Props) {
     <Screen scroll keyboard padded={false}>
       <View style={styles.pad}>
         <PrimaryButton label="← 목록" variant="ghost" onPress={() => router.back()} style={styles.back} />
-        <Text style={styles.title}>{trip.name}</Text>
+        <FormField
+          label={isDaily ? '일상 이름' : '여행 이름'}
+          placeholder={isDaily ? '예: 2026년 1월 생활비' : '예: 2027 오사카'}
+          value={nameText}
+          onChangeText={setNameText}
+        />
         <Text style={styles.totalLabel}>
           {isDaily ? `${monthLabel} 지출` : '총 지출'} ({baseCurrency})
         </Text>
@@ -187,9 +202,9 @@ export function LedgerScreen({ tripId }: Props) {
         )}
         {budgetMessage ? <Text style={styles.budgetMsg}>{budgetMessage}</Text> : null}
         <PrimaryButton
-          label={isDaily ? '이번 달 예산 저장' : '예산·일일 기준 저장'}
+          label={isDaily ? '이름·예산 저장' : '이름·예산·일일 기준 저장'}
           variant="ghost"
-          onPress={saveBudgets}
+          onPress={saveLedgerSettings}
           style={styles.budgetSave}
         />
 
@@ -283,8 +298,7 @@ export function LedgerScreen({ tripId }: Props) {
 const styles = StyleSheet.create({
   pad: { paddingHorizontal: 20 },
   back: { alignSelf: 'flex-start', marginTop: 8, marginBottom: 8 },
-  title: { fontSize: 26, fontWeight: '800', color: colors.text, marginTop: 8 },
-  totalLabel: { marginTop: 12, color: colors.muted, fontWeight: '600' },
+  totalLabel: { marginTop: 4, color: colors.muted, fontWeight: '600' },
   total: { fontSize: 32, fontWeight: '800', color: colors.primaryDark, marginTop: 4 },
   meta: { marginTop: 4, color: colors.muted, marginBottom: 12 },
   budgetSave: { marginBottom: 8 },

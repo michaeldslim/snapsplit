@@ -283,6 +283,15 @@ export async function createTrip(input: {
   return trip;
 }
 
+export async function updateTripName(tripId: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    throw new Error('이름을 입력해 주세요.');
+  }
+  const db = await getDb();
+  await db.runAsync('UPDATE trips SET name = ? WHERE id = ?', trimmed, tripId);
+}
+
 export async function updateTripBudgets(
   tripId: string,
   budgetBase: number | null,
