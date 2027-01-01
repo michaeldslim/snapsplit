@@ -3,6 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as SQLite from 'expo-sqlite';
 
 import { DAILY_LEDGER_ID } from '@/constants/ledger';
+import { backupReceiptToGallery } from '@/services/receiptGalleryBackup';
 import {
   formatMonthLabel,
   localMonthKeyFromIso,
@@ -503,6 +504,7 @@ export async function persistReceiptImage(tempUri: string): Promise<string> {
   const ext = tempUri.split('.').pop()?.split('?')[0] ?? 'jpg';
   const dest = `${RECEIPTS_DIR}/${Crypto.randomUUID()}.${ext}`;
   await FileSystem.copyAsync({ from: tempUri, to: dest });
+  await backupReceiptToGallery(dest);
   return dest;
 }
 
